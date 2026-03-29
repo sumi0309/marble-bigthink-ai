@@ -160,23 +160,32 @@ def head_move():
     with drag_lock:
         try:
             if moving:
-                # If mouse escaped Marble region, pull it back
+                # Pull mouse back if it drifted outside Marble window
                 if not in_region:
                     pyautogui.moveTo(MARBLE['cx'], MARBLE['cy'], duration=0)
-                    time.sleep(0.05)
+                    time.sleep(0.02)
 
-                # Use dragRel — holds button, moves, releases atomically
-                # This is MORE reliable than mouseDown + moveRel across requests
-                pyautogui.dragRel(int(dx), int(dy), duration=0.05, button='left')
-                is_dragging = False   # dragRel always releases after
+                # Press and HOLD on first movement — keep held across all frames
+                if not is_dragging:
+                    pyautogui.mouseDown(button='left')
+                    is_dragging = True
+                    time.sleep(0.02)  # brief pause so Marble registers the press
+
+                # Move while button stays held
+                pyautogui.moveRel(int(dx), int(dy), duration=0)
 
             else:
+                # No movement — release the held button
                 if is_dragging:
                     pyautogui.mouseUp(button='left')
                     is_dragging = False
 
         except Exception as e:
             print(f'head-move error: {e}')
+            try:
+                pyautogui.mouseUp(button='left')
+            except:
+                pass
             is_dragging = False
 
     return '', 204
