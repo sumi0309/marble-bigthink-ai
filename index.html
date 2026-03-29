@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🐢 Testudo Tours — UMD Spatial Explorer</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --red:#E03A3E; --gold:#FFD200; --dark:#0d0d1a; --glass:rgba(255,255,255,0.07); }
+
+    body {
+      background: #000;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden; width: 100vw; height: 100vh; color: white;
+    }
+
+    /* ── Full-screen dark background ── */
+    #bg {
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse at center, #1a1a3e 0%, #0d0d1a 100%);
+      z-index: 0;
+    }
+
+    /* ── Webcam thumbnail ── */
+    #webcam {
+      position: absolute; bottom: 16px; left: 16px;
+      width: 150px; height: 112px;
+      border: 2px solid var(--gold); border-radius: 10px;
+      object-fit: cover; z-index: 100; opacity: 0.85;
+    }
+
+    /* ── Loading Screen ── */
+    #loading {
+      position: absolute; inset: 0; background: var(--dark);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 9999; transition: opacity 0.6s ease;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    #loading h1 { font-size: 3.2rem; font-weight: 900; color: var(--gold); letter-spacing: 3px; text-shadow: 0 0 30px rgba(227,58,62,0.7); }
+    #loading p  { color: rgba(255,255,255,0.5); margin-top: 12px; font-size: 1rem; }
+    .bar  { width: 280px; height: 4px; background: rgba(255,255,255,0.1); border-radius: 2px; margin-top: 28px; overflow: hidden; }
+    .fill { height: 100%; background: linear-gradient(90deg,var(--red),var(--gold)); border-radius: 2px; animation: sweep 2s ease-in-out infinite; }
+    @keyframes sweep { 0%{width:0%} 60%{width:85%} 100%{width:100%} }
+
+    /* ── Top Bar ── */
+    #topbar {
+      position: absolute; top: 0; left: 0; right: 0; padding: 16px 24px;
+      display: flex; align-items: center; justify-content: space-between;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.75), transparent);
+      z-index: 50;
+    }
+    #world-name { font-size: 1.3rem; font-weight: 700; text-shadow: 0 2px 6px rgba(0,0,0,0.9); }
+    #world-name span { color: var(--gold); }
+    #voice-row { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: rgba(255,255,255,0.8); }
+    #vdot { width: 10px; height: 10px; border-radius: 50%; background: #555; transition: background 0.3s; }
+    #vdot.on  { background: #4CAF50; animation: blink 1.2s infinite; }
+    #vdot.hit { background: var(--gold); }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+    /* ── Heard text ── */
+    #heard {
+      position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
+      background: rgba(0,0,0,0.75); border: 1px solid var(--gold);
+      border-radius: 30px; padding: 7px 22px;
+      color: var(--gold); font-size: 0.95rem; white-space: nowrap;
+      z-index: 50; opacity: 0; transition: opacity 0.25s;
+    }
+    #heard.show { opacity: 1; }
+
+    /* ── Back button ── */
+    #back-btn {
+      position: absolute; top: 66px; left: 24px;
+      background: rgba(0,0,0,0.65); border: 1px solid rgba(255,255,255,0.2);
+      color: white; padding: 7px 16px; border-radius: 20px;
+      cursor: pointer; font-size: 0.82rem; z-index: 50;
+      display: none; transition: background 0.2s;
+    }
+    #back-btn:hover { background: var(--red); border-color: var(--red); }
+
+    /* ── Activate head tracking button (shown in world) ── */
+    #head-btn {
+      position: absolute; top: 66px; right: 24px;
+      background: rgba(0,0,0,0.65); border: 1px solid rgba(255,210,0,0.4);
+      color: var(--gold); padding: 7px 16px; border-radius: 20px;
+      cursor: pointer; font-size: 0.82rem; z-index: 50;
+      display: none; transition: all 0.2s;
+    }
+    #head-btn:hover  { background: rgba(255,210,0,0.15); }
+    #head-btn.active { background: rgba(76,175,80,0.2); border-color: #4CAF50; color: #4CAF50; }
+
+    /* ── Toast ── */
+    #toast {
+      position: absolute; top: 45%; left: 50%; transform: translate(-50%,-50%);
+      background: rgba(0,0,0,0.88); border: 1px solid var(--gold);
+      border-radius: 14px; padding: 14px 28px;
+      font-size: 1.1rem; font-weight: 600; text-align: center;
+      z-index: 200; opacity: 0; transition: opacity 0.3s; pointer-events: none;
+    }
+    #toast.show { opacity: 1; }
+
+    /* ── Transition fade ── */
+    #fade {
+      position: absolute; inset: 0; background: #000;
+      z-index: 500; opacity: 0; pointer-events: none;
+      transition: opacity 0.4s ease;
+    }
+    #fade.in { opacity: 1; }
+
+    /* ── Hub overlay ── */
+    #hub-overlay {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 20; pointer-events: none;
+    }
+    #hub-title { font-size: 2.6rem; font-weight: 900; text-shadow: 0 0 40px rgba(227,58,62,0.8); margin-bottom: 6px; }
+    #hub-title em { color: var(--gold); font-style: normal; }
+    #hub-sub { color: rgba(255,255,255,0.55); font-size: 0.95rem; margin-bottom: 36px; }
+    #portal-grid { display: grid; grid-template-columns: repeat(3, 220px); gap: 16px; pointer-events: all; }
+    .pcard {
+      background: var(--glass); border: 1px solid rgba(255,210,0,0.25);
+      border-radius: 14px; overflow: hidden; cursor: pointer;
+      backdrop-filter: blur(10px); transition: all 0.25s ease;
+    }
+    .pcard:hover { border-color: var(--gold); transform: translateY(-4px) scale(1.02); box-shadow: 0 8px 28px rgba(255,210,0,0.18); }
+    .pcard-no-img { height: 120px; display: flex; align-items: center; justify-content: center; font-size: 2.8rem; }
+    .pcard-body   { padding: 10px 14px; }
+    .pcard-emo    { font-size: 1.3rem; }
+    .pcard-name   { color: white; font-size: 0.85rem; font-weight: 600; margin-top: 3px; }
+    .pcard-hint   { color: rgba(255,255,255,0.35); font-size: 0.72rem; margin-top: 2px; }
+
+    /* ── "World is open in separate window" notice ── */
+    #world-notice {
+      position: absolute; inset: 0;
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 10; pointer-events: none;
+    }
+    #world-notice .big-emoji { font-size: 5rem; margin-bottom: 16px; }
+    #world-notice h2 { font-size: 1.6rem; font-weight: 800; color: var(--gold); margin-bottom: 8px; }
+    #world-notice p  { color: rgba(255,255,255,0.5); font-size: 0.9rem; }
+
+    /* ── Commands panel ── */
+    #cmds {
+      position: absolute; bottom: 16px; right: 16px;
+      background: rgba(0,0,0,0.75); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px; padding: 14px 16px; z-index: 50; min-width: 240px;
+    }
+    #cmds h4 { color: var(--gold); font-size: 0.8rem; margin-bottom: 7px; }
+    .cline { display: flex; gap: 7px; align-items: center; margin: 4px 0; color: rgba(255,255,255,0.65); font-size: 0.78rem; }
+    .cline code { color: white; background: rgba(255,255,255,0.1); padding: 1px 5px; border-radius: 4px; font-size: 0.75rem; }
+    #cmds h4.h2 { margin-top: 10px; }
+
+    /* ── Face indicator ── */
+    #face-ind {
+      position: absolute; bottom: 16px; left: 178px;
+      background: rgba(0,0,0,0.7); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px; padding: 7px 12px; z-index: 50; font-size: 0.78rem;
+      color: rgba(255,255,255,0.55);
+    }
+    #fdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #555; margin-right: 5px; transition: background 0.3s; }
+    #fdot.on { background: #4CAF50; }
+
+    /* ── Head direction indicator ── */
+    #head-ind {
+      position: absolute; bottom: 52px; left: 178px;
+      background: rgba(0,0,0,0.7); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px; padding: 7px 12px; z-index: 50; font-size: 0.78rem;
+      color: rgba(255,255,255,0.55); display: none;
+    }
+    #head-ind.moving { border-color: var(--gold); color: var(--gold); }
+  </style>
+</head>
+<body>
+
+<div id="bg"></div>
+
+<!-- Loading -->
+<div id="loading">
+  <h1>🐢 TESTUDO TOURS</h1>
+  <p>Exploring UMD Campus with Spatial AI · World Labs × BigThink</p>
+  <div class="bar"><div class="fill"></div></div>
+  <p style="margin-top:20px;font-size:0.8rem;color:rgba(255,255,255,0.25)">Loading worlds…</p>
+</div>
+
+<!-- Webcam -->
+<video id="webcam" autoplay playsinline muted></video>
+
+<!-- Transition fade -->
+<div id="fade"></div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<!-- Top bar -->
+<div id="topbar">
+  <div id="world-name">🐢 <span>TESTUDO TOURS</span></div>
+  <div id="voice-row">
+    <div id="vdot"></div>
+    <span id="vtext">Voice: starting…</span>
+  </div>
+</div>
+
+<!-- Heard text -->
+<div id="heard"></div>
+
+<!-- Back button -->
+<button id="back-btn" onclick="goHub()">← Back to Campus</button>
+
+<!-- Head tracking toggle button -->
+<button id="head-btn" onclick="toggleHeadControls()">👤 Activate Head Tracking</button>
+
+<!-- Hub overlay -->
+<div id="hub-overlay">
+  <div id="hub-title">🏫 <em>UMD</em> CAMPUS</div>
+  <div id="hub-sub">6 Testudo Worlds · Say a location or click to enter</div>
+  <div id="portal-grid"></div>
+</div>
+
+<!-- World open notice (shown when inside a world) -->
+<div id="world-notice">
+  <div class="big-emoji" id="world-emoji">🏛️</div>
+  <h2 id="world-notice-name">World is open</h2>
+  <p>Marble world opened in Chrome · Turn your head to look around</p>
+</div>
+
+<!-- Command help panel -->
+<div id="cmds">
+  <h4>🎤 Voice Commands</h4>
+  <div class="cline">🗣️ <span><code>"go to Smith"</code> enter a world</span></div>
+  <div class="cline">🗣️ <span><code>"go back"</code> return to hub</span></div>
+  <div class="cline">🗣️ <span><code>"turn left/right"</code> rotate view</span></div>
+  <div class="cline">🗣️ <span><code>"activate head"</code> start tracking</span></div>
+  <div class="cline">🗣️ <span><code>"reset"</code> recalibrate face</span></div>
+  <h4 class="h2">👤 Head Tracking</h4>
+  <div class="cline">↔️ <span>Turn head → camera follows in Marble</span></div>
+  <div class="cline">↕️ <span>Tilt head → look up/down</span></div>
+</div>
+
+<!-- Face indicator -->
+<div id="face-ind"><span id="fdot"></span><span id="ftext">loading…</span></div>
+
+<!-- Head direction indicator -->
+<div id="head-ind">Head: <span id="head-dir">center</span></div>
+
+<script>
+const WORLD_META = {
+  hub:      { name:'UMD Campus Hub',                    emoji:'🏛️', kw:['hub','home','campus','main','return','start'] },
+  smith:    { name:'Testudo at Smith School',           emoji:'💼', kw:['smith','business','robert','robert smith'] },
+  xfinity:  { name:'Testudo at Xfinity Center',        emoji:'🏟️', kw:['xfinity','arena','stadium','comcast'] },
+  stamp:    { name:'Testudo at Stamp Student Union',   emoji:'🏫', kw:['stamp','student union','adele','union'] },
+  mckeldin: { name:'Testudo at McKeldin Library',      emoji:'📚', kw:['mckeldin','library','mck','mckeldon'] },
+  gossett:  { name:'Testudo at Gossett Football House',emoji:'🏈', kw:['gossett','football','goossett','gossit'] },
+  riggs:    { name:'Testudo at Riggs Alumni Center',   emoji:'🎓', kw:['riggs','alumni','alumni center'] },
+};
+
+let worldsData   = {};
+let currentWorld = 'hub';
+let headActive   = false;
+let baseYaw = null, basePitch = null;
+let lastSend = 0;
+const THROTTLE  = 40;
+const THRESHOLD = 0.016;
+const SPEED_H   = 14;
+const SPEED_V   = 9;
+
+// ════════════════════════════════════════════════
+// WORLD NAVIGATION
+// ════════════════════════════════════════════════
+async function enterWorld(key) {
+  if (key === currentWorld) return;
+  const meta = WORLD_META[key];
+
+  const fade = document.getElementById('fade');
+  fade.classList.add('in');
+  await sleep(400);
+
+  currentWorld = key;
+  headActive   = false;
+  baseYaw = null; basePitch = null;
+  updateHeadBtn();
+
+  document.getElementById('world-name').innerHTML = `🐢 <span>${meta.name}</span>`;
+  document.getElementById('hub-overlay').style.display    = 'none';
+  document.getElementById('world-notice').style.display   = 'flex';
+  document.getElementById('world-emoji').textContent      = meta.emoji;
+  document.getElementById('world-notice-name').textContent = meta.name;
+  document.getElementById('back-btn').style.display       = 'block';
+  document.getElementById('head-btn').style.display       = 'block';
+  document.getElementById('head-ind').style.display       = 'block';
+
+  fade.classList.remove('in');
+
+  // Tell Flask to open Chrome with this world
+  try {
+    await fetch('/api/open-world', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ world: key })
+    });
+  } catch(e) { toast('❌ Could not open world'); return; }
+
+  toast(`📍 ${meta.emoji} ${meta.name} · Click "Activate Head Tracking" to control camera`);
+}
+
+async function goHub() {
+  const fade = document.getElementById('fade');
+  fade.classList.add('in');
+  await sleep(400);
+
+  currentWorld = 'hub';
+  headActive   = false;
+  baseYaw = null; basePitch = null;
+  updateHeadBtn();
+
+  document.getElementById('world-name').innerHTML = `🐢 <span>TESTUDO TOURS</span>`;
+  document.getElementById('hub-overlay').style.display   = 'flex';
+  document.getElementById('world-notice').style.display  = 'none';
+  document.getElementById('back-btn').style.display      = 'none';
+  document.getElementById('head-btn').style.display      = 'none';
+  document.getElementById('head-ind').style.display      = 'none';
+
+  fade.classList.remove('in');
+
+  try { await fetch('/api/close-world', { method: 'POST' }); } catch(e) {}
+  toast('🏠 Back at Campus Hub');
+}
+
+// ════════════════════════════════════════════════
+// HEAD TRACKING TOGGLE
+// ════════════════════════════════════════════════
+async function toggleHeadControls() {
+  if (!headActive) {
+    toast('🖱️ Focusing Marble window…');
+    try {
+      await fetch('/api/click-marble', { method: 'POST' });
+      await sleep(300);
+    } catch(e) {}
+  } else {
+    fetch('/api/head-move', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dx:0,dy:0}) }).catch(()=>{});
+  }
+  headActive = !headActive;
+  baseYaw = null; basePitch = null;
+  updateHeadBtn();
+  toast(headActive ? '✅ Head tracking ON — turn your head to look around!' : '⏸ Head tracking paused');
+}
+
+function updateHeadBtn() {
+  const btn = document.getElementById('head-btn');
+  if (headActive) {
+    btn.textContent = '✅ Head Tracking ON';
+    btn.classList.add('active');
+  } else {
+    btn.textContent = '👤 Activate Head Tracking';
+    btn.classList.remove('active');
+  }
+}
+
+// ════════════════════════════════════════════════
+// MEDIAPIPE FACE MESH
+// ════════════════════════════════════════════════
+function initFaceTracking() {
+  const video = document.getElementById('webcam');
+  const fdot  = document.getElementById('fdot');
+  const ftext = document.getElementById('ftext');
+
+  const faceMesh = new FaceMesh({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+  });
+  faceMesh.setOptions({ maxNumFaces:1, refineLandmarks:false, minDetectionConfidence:0.65, minTrackingConfidence:0.5 });
+
+  faceMesh.onResults(({ multiFaceLandmarks }) => {
+    if (!multiFaceLandmarks?.length) {
+      fdot.classList.remove('on'); ftext.textContent = 'no face';
+      if (headActive) sendMove(0, 0);
+      return;
+    }
+    fdot.classList.add('on'); ftext.textContent = 'tracking ✓';
+
+    const lm    = multiFaceLandmarks[0];
+    const yaw   = headYaw(lm);
+    const pitch = headPitch(lm);
+
+    if (baseYaw   === null) { baseYaw   = yaw;   return; }
+    if (basePitch === null) { basePitch = pitch;  return; }
+
+    const dY = yaw   - baseYaw;
+    const dP = pitch - basePitch;
+    const dx = Math.abs(dY) > THRESHOLD ? -dY * SPEED_H * 60 : 0;
+    const dy = Math.abs(dP) > THRESHOLD ?  dP * SPEED_V * 40 : 0;
+
+    const dirs = [];
+    if (dY >  THRESHOLD) dirs.push('←');
+    if (dY < -THRESHOLD) dirs.push('→');
+    if (dP >  THRESHOLD) dirs.push('↓');
+    if (dP < -THRESHOLD) dirs.push('↑');
+    const headDir = document.getElementById('head-dir');
+    const headInd = document.getElementById('head-ind');
+    headDir.textContent = dirs.join(' ') || 'center';
+    headInd.classList.toggle('moving', dirs.length > 0);
+
+    if (headActive && currentWorld !== 'hub') {
+      sendMove(Math.round(dx), Math.round(dy));
+    }
+  });
+
+  const cam = new Camera(video, { onFrame: async () => faceMesh.send({ image: video }), width:320, height:240 });
+  cam.start().then(() => ftext.textContent='started').catch(() => ftext.textContent='no camera');
+}
+
+function headYaw(lm)   { return lm[1].x - (lm[33].x + lm[263].x) / 2; }
+function headPitch(lm) { const fh = lm[152].y - lm[10].y || 0.001; return (lm[1].y - (lm[10].y + lm[152].y)/2) / fh; }
+
+function sendMove(dx, dy) {
+  const now = Date.now();
+  if (now - lastSend < THROTTLE) return;
+  lastSend = now;
+  fetch('/api/head-move', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({dx, dy}), keepalive: true
+  }).catch(()=>{});
+}
+
+// ════════════════════════════════════════════════
+// VOICE COMMANDS
+// ════════════════════════════════════════════════
+function initVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { document.getElementById('vtext').textContent = 'not supported'; return; }
+
+  const rec = new SR();
+  rec.continuous = true; rec.interimResults = true; rec.lang = 'en-US';
+  rec.onstart  = () => { document.getElementById('vdot').className='on'; document.getElementById('vtext').textContent='Listening…'; };
+  rec.onresult = (ev) => {
+    let text = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) text += ev.results[i][0].transcript;
+    text = text.toLowerCase().trim();
+    showHeard(text);
+    if (ev.results[ev.results.length-1].isFinal) {
+      document.getElementById('vdot').className = 'hit';
+      setTimeout(() => document.getElementById('vdot').className = 'on', 800);
+      handleVoice(text);
+    }
+  };
+  rec.onerror = e => { if (e.error !== 'no-speech') document.getElementById('vtext').textContent=`err:${e.error}`; };
+  rec.onend   = () => setTimeout(() => { try { rec.start(); } catch(_){} }, 250);
+  rec.start();
+}
+
+function handleVoice(t) {
+  console.log('[Voice]', t);
+  for (const [key, meta] of Object.entries(WORLD_META)) {
+    for (const kw of meta.kw) {
+      if (t.includes(kw)) { key === 'hub' ? goHub() : enterWorld(key); return; }
+    }
+  }
+  if (/go back|step back|move back|return/.test(t))    { goHub(); return; }
+  if (/turn left|look left|rotate left/.test(t))        { sendBigMove( 120, 0); toast('⬅️ Turning left');  return; }
+  if (/turn right|look right|rotate right/.test(t))     { sendBigMove(-120, 0); toast('➡️ Turning right'); return; }
+  if (/look up|tilt up/.test(t))                        { sendBigMove(0,  -60); toast('⬆️ Looking up');    return; }
+  if (/look down|tilt down/.test(t))                    { sendBigMove(0,   60); toast('⬇️ Looking down');  return; }
+  if (/activate|start head|head control|head on/.test(t)) { if (!headActive) toggleHeadControls(); return; }
+  if (/reset|recalibrate|center/.test(t)) { baseYaw=null; basePitch=null; toast('🎯 Recalibrated'); return; }
+}
+
+function sendBigMove(dx, dy) {
+  for (let i = 0; i < 6; i++) {
+    setTimeout(() => {
+      fetch('/api/head-move', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({dx:dx/6, dy:dy/6}) }).catch(()=>{});
+    }, i * 50);
+  }
+}
+
+// ════════════════════════════════════════════════
+// PORTAL GRID
+// ════════════════════════════════════════════════
+function buildPortalGrid() {
+  const grid = document.getElementById('portal-grid');
+  grid.innerHTML = '';
+  ['smith','xfinity','stamp','mckeldin','gossett','riggs'].forEach(key => {
+    const meta = WORLD_META[key];
+    const card = document.createElement('div');
+    card.className = 'pcard';
+    card.innerHTML = `
+      <div class="pcard-no-img" style="background:linear-gradient(135deg,#1a1a3e,#3a1a1a)">${meta.emoji}</div>
+      <div class="pcard-body">
+        <div class="pcard-emo">${meta.emoji}</div>
+        <div class="pcard-name">${meta.name}</div>
+        <div class="pcard-hint">Say "<em>${meta.kw[0]}</em>" or click</div>
+      </div>`;
+    card.onclick = () => enterWorld(key);
+    grid.appendChild(card);
+  });
+}
+
+// ════════════════════════════════════════════════
+// UI HELPERS
+// ════════════════════════════════════════════════
+let heardTimer, toastTimer;
+function showHeard(t) { const el=document.getElementById('heard'); el.textContent=`🎤 "${t}"`; el.classList.add('show'); clearTimeout(heardTimer); heardTimer=setTimeout(()=>el.classList.remove('show'),2800); }
+function toast(msg)   { const el=document.getElementById('toast');  el.textContent=msg; el.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),2200); }
+function sleep(ms)    { return new Promise(r=>setTimeout(r,ms)); }
+
+// ════════════════════════════════════════════════
+// MAIN INIT
+// ════════════════════════════════════════════════
+async function init() {
+  try {
+    const res  = await fetch('/api/worlds');
+    worldsData = await res.json();
+  } catch(e) {
+    Object.keys(WORLD_META).forEach(k => worldsData[k] = WORLD_META[k]);
+  }
+  buildPortalGrid();
+  initVoice();
+  initFaceTracking();
+  await sleep(300);
+  document.getElementById('loading').classList.add('hidden');
+  setTimeout(() => document.getElementById('loading').remove(), 700);
+  toast('🐢 Welcome to Testudo Tours! Say a location or click to enter.');
+}
+
+window.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
